@@ -1,11 +1,10 @@
-
 import React, { useState } from "react";
 import { ScreenId } from "../../types";
 import { ArrowLeft, Lock, Mail } from "lucide-react";
 
 interface LoginScreenProps {
   onNavigate: (screen: ScreenId) => void;
-  onLogin: (email: string) => void;
+  onLogin: (email: string, password: string) => Promise<void>;
   onGoogleSignIn: () => void;
 }
 
@@ -13,13 +12,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onNavigate,
   onLogin
 }) => {
-  const [email, setEmail] = useState("greenfan@sports.kr");
-  const [password, setPassword] = useState("123456");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) return;
-    onLogin(email);
+    if (!email.trim() || !password || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      await onLogin(email.trim(), password);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -50,6 +56,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8a968d]" />
             <input
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="이메일을 입력하세요"
@@ -67,6 +74,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8a968d]" />
             <input
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="비밀번호를 입력하세요"
@@ -78,9 +86,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         <button
           type="submit"
+          disabled={isSubmitting}
           className="w-full py-4 rounded-2xl bg-[#176b48] text-white font-bold text-sm shadow-sm hover:bg-[#12583a] transition-all mt-2"
         >
-          로그인
+          {isSubmitting ? "로그인 중..." : "로그인"}
         </button>
       </form>
 
@@ -93,7 +102,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </button>
 
         <div className="bg-[#f0f4ee] rounded-xl p-3 text-[11px] text-[#7a857d] text-center">
-          💡 입력한 정보는 브라우저 로컬 저장소에 안전하게 유지되며 언제든지 마이페이지에서 변경할 수 있습니다.
+          💡 회원가입한 이메일과 비밀번호로 로그인해 주세요.
         </div>
       </div>
     </div>
