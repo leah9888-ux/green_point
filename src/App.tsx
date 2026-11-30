@@ -20,7 +20,8 @@ import { TestLabScreen } from "./components/Screens/TestLabScreen";
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
 import {
   auth,
-  signInWithGoogle,
+  signInWithEmail,
+  signUpWithEmail,
   signOutUser,
   syncUserProfile,
   fetchUserProfile,
@@ -31,34 +32,12 @@ import {
   updateUserCouponUsed
 } from "./firebase";
 
-const STORAGE_KEY = "green_point_app_state_v1";
-
 const DEFAULT_USER: UserProfile = {
-  name: "GREEN FAN",
-  email: "greenfan@sports.kr",
-  points: 1500,
-  completedMissions: 1,
-  co2SavedTotalG: 340,
-  level: "새싹 서포터 🌱",
-  avatarSeed: "green"
+  name: "", email: "", points: 0, completedMissions: 0,
+  co2SavedTotalG: 0, level: "새싹 서포터 🌱", avatarSeed: "green"
 };
-
-const DEFAULT_HISTORY: Transaction[] = [
-  {
-    id: "tx-welcome-bonus",
-    title: "신규 가입 웰컴 그린 포인트",
-    points: 1000,
-    date: "2026.11.10",
-    category: "bonus"
-  },
-  {
-    id: "tx-first-tumbler",
-    title: "텀블러 사용하기 인증 완료",
-    points: 500,
-    date: "2026.11.10",
-    category: "mission"
-  }
-];
+const DEFAULT_HISTORY: Transaction[] = [];
+const publicScreens: ScreenId[] = ["welcome", "login", "signup"];
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState<ScreenId>("welcome");
@@ -70,103 +49,61 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
 
-  // Monitor Firebase Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+
   useEffect(() => {
+    let version = 0;
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setFbUser(currentUser);
-      if (currentUser) {
-        try {
-          const profile = await fetchUserProfile(currentUser.uid);
-          if (profile) {
-            setUser((prev) => ({
-              ...prev,
-              name: profile.name || currentUser.displayName || prev.name,
-              email: profile.email || currentUser.email || prev.email,
-              points: profile.points ?? prev.points,
-              completedMissions: profile.completedMissions ?? prev.completedMissions,
-              co2SavedTotalG: profile.co2SavedTotalG ?? prev.co2SavedTotalG,
-              level: profile.level ?? prev.level
-            }));
-          } else {
-            // First time Firebase user initialization
-            const initialProfile: UserProfile = {
-              name: currentUser.displayName || currentUser.email?.split("@")[0] || "GREEN FAN",
-              email: currentUser.email || "",
-              points: 2000, // 2,000P welcome bonus for Firebase Google sign-in
-              completedMissions: 0,
-              co2SavedTotalG: 0,
-              level: "새싹 서포터 🌱",
-              avatarSeed: currentUser.uid
-            };
-            setUser(initialProfile);
-            await syncUserProfile(initialProfile);
-
-            const welcomeTx: Transaction = {
-              id: "tx-fb-welcome-" + Date.now(),
-              title: "Firebase 구글 로그인 웰컴 보너스",
-              points: 2000,
-              date: new Date().toLocaleDateString("ko-KR"),
-              category: "bonus"
-            };
-            setHistory([welcomeTx]);
-            await saveTransaction(welcomeTx);
-          }
-
-          // Fetch user transactions and coupons from Firestore
-          const [remoteTxs, remoteCoupons] = await Promise.all([
-            fetchUserTransactions(currentUser.uid),
-            fetchUserCoupons(currentUser.uid)
-          ]);
-
-          if (remoteTxs.length > 0) {
-            setHistory(remoteTxs);
-          }
-          if (remoteCoupons.length > 0) {
-            setMyCoupons(remoteCoupons);
-          }
-        } catch (e) {
-          console.warn("Failed to sync profile on auth change:", e);
+      const request = ++version;
+      setProfileReady(false);
+      setLoadError(false);
+      setFbUser(null);
+      setUser(DEFAULT_USER);
+      setHistory([]);
+      setMyCoupons([]);
+      setCurrentMission(null);
+      setSelectedCouponForExchange(null);
+      if (!currentUser || !currentUser.providerData.some(p => p.providerId === "password")) {
+        if (currentUser) await signOutUser().catch(console.error);
+        if (request !== version) return;
+        setCurrentScreen("welcome");
+        setAuthReady(true);
+        return;
+      }
+      const active = () => request === version && auth.currentUser?.uid === currentUser.uid;
+      try {
+        let profile = await fetchUserProfile(currentUser.uid);
+        if (!active()) return;
+        if (!profile) {
+          const initial: UserProfile = {
+            ...DEFAULT_USER, name: currentUser.displayName || currentUser.email?.split("@")[0] || "GREEN FAN",
+            email: currentUser.email || "", points: 1000, avatarSeed: currentUser.uid
+          };
+          await syncUserProfile(initial);
+          if (!active()) return;
+          await saveTransaction({ id: "tx-signup-bonus", title: "회원가입 웰컴 포인트", points: 1000, date: new Date().toLocaleDateString("ko-KR"), category: "bonus" });
+          profile = initial;
         }
+        const [txs, coupons] = await Promise.all([fetchUserTransactions(currentUser.uid), fetchUserCoupons(currentUser.uid)]);
+        if (!active()) return;
+        setUser({ ...DEFAULT_USER, ...profile, email: currentUser.email || "", avatarSeed: currentUser.uid });
+        setHistory(txs);
+        setMyCoupons(coupons);
+        setFbUser(currentUser);
+        setProfileReady(true);
+        setCurrentScreen("home");
+      } catch (error) {
+        if (!active()) return;
+        console.error(error);
+        setLoadError(true);
+      } finally {
+        if (request === version) setAuthReady(true);
       }
     });
-
-    return () => unsubscribe();
+    return () => { version++; unsubscribe(); };
   }, []);
-
-  // Load from localStorage on mount (fallback / guest persistence)
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.user && !auth.currentUser) setUser(parsed.user);
-        if (parsed.history && !auth.currentUser) setHistory(parsed.history);
-        if (parsed.myCoupons && !auth.currentUser) setMyCoupons(parsed.myCoupons);
-        if (parsed.currentScreen && !["login", "signup"].includes(parsed.currentScreen)) {
-          setCurrentScreen(parsed.currentScreen);
-        }
-      }
-    } catch {
-      // ignore storage parsing error
-    }
-  }, []);
-
-  // Sync to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          user,
-          history,
-          myCoupons,
-          currentScreen
-        })
-      );
-    } catch {
-      // ignore storage error
-    }
-  }, [user, history, myCoupons, currentScreen]);
 
   const addToast = (type: "success" | "error" | "info", message: string) => {
     const id = Date.now().toString() + Math.random().toString().slice(2, 6);
@@ -178,71 +115,42 @@ export default function App() {
   };
 
   const handleNavigate = (screen: ScreenId) => {
+    if (!publicScreens.includes(screen) && (!fbUser || !profileReady || auth.currentUser?.uid !== fbUser.uid)) {
+      setCurrentScreen("login");
+      return;
+    }
     setCurrentScreen(screen);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = () => handleNavigate("login");
+  const handleQuickStart = () => handleNavigate("signup");
+
+  const handleLogin = async (email: string, password?: string) => {
+    if (!password) { addToast("error", "비밀번호를 입력해 주세요."); return; }
     try {
-      const loggedUser = await signInWithGoogle();
-      addToast("success", `구글 계정(${loggedUser.displayName || loggedUser.email})으로 로그인되었습니다! ☁️`);
-      handleNavigate("home");
+      await signInWithEmail(email, password);
     } catch (e) {
-      console.error(e);
-      addToast("error", "구글 로그인에 실패했습니다. 다시 시도해주세요.");
+      addToast("error", "이메일 또는 비밀번호가 올바르지 않거나 로그인할 수 없습니다.");
     }
   };
 
-  const handleQuickStart = () => {
-    addToast("info", "GREEN FAN 체험 계정으로 시작합니다!");
-    handleNavigate("home");
-  };
-
-  const handleLogin = (email: string) => {
-    const derivedName = email.split("@")[0] || "GREEN FAN";
-    setUser((prev) => ({
-      ...prev,
-      email,
-      name: prev.name === "GREEN FAN" ? derivedName : prev.name
-    }));
-    addToast("success", `${user.name}님 환영합니다! 🌱`);
-    handleNavigate("home");
-  };
-
-  const handleSignup = (name: string, email: string) => {
-    const welcomeBonus = 1000;
-    const newUserObj: UserProfile = {
-      name,
-      email,
-      points: welcomeBonus,
-      completedMissions: 0,
-      co2SavedTotalG: 0,
-      level: "새싹 서포터 🌱",
-      avatarSeed: name
-    };
-    setUser(newUserObj);
-    const welcomeTx: Transaction = {
-      id: "tx-signup-bonus",
-      title: "회원가입 웰컴 포인트 축하 보너스",
-      points: welcomeBonus,
-      date: new Date().toLocaleDateString("ko-KR"),
-      category: "bonus"
-    };
-    setHistory([welcomeTx]);
-    addToast("success", `회원가입 완료! 웰컴 +${welcomeBonus}P가 지급되었습니다.`);
-    handleNavigate("home");
+  const handleSignup = async (name: string, email: string, password?: string) => {
+    if (!password || password.length < 6) { addToast("error", "비밀번호를 6자 이상 입력해 주세요."); return; }
+    try {
+      await signUpWithEmail(name, email, password);
+    } catch (e) {
+      const code = (e as {code?: string}).code;
+      addToast("error", code === "auth/email-already-in-use" ? "이미 가입된 이메일입니다." : "회원가입에 실패했습니다. 입력 정보를 확인해 주세요.");
+    }
   };
 
   const handleLogout = async () => {
     try {
-      if (auth.currentUser) {
-        await signOutUser();
-      }
-    } catch {
-      // ignore
-    }
-    addToast("info", "로그아웃 되었습니다.");
-    handleNavigate("welcome");
+      await signOutUser();
+      setCurrentScreen("welcome");
+      addToast("info", "로그아웃 되었습니다.");
+    } catch { addToast("error", "로그아웃에 실패했습니다. 다시 시도해 주세요."); }
   };
 
   const handleStartMission = (missionId: string) => {
@@ -250,54 +158,6 @@ export default function App() {
     if (!mission) return;
     setCurrentMission(mission);
     handleNavigate("verify");
-  };
-
-  const handleSubmitMission = async (mission: Mission, photoUrl: string) => {
-    const newPoints = user.points + mission.reward;
-    const newMissionsCount = user.completedMissions + 1;
-    const newCo2 = user.co2SavedTotalG + mission.co2SavedGrams;
-
-    // Calculate level progression
-    let newLevel = "새싹 서포터 🌱";
-    if (newMissionsCount >= 5) newLevel = "에코 마스터 🌳";
-    else if (newMissionsCount >= 2) newLevel = "초록 서포터 🌿";
-
-    const updatedUser: UserProfile = {
-      ...user,
-      points: newPoints,
-      completedMissions: newMissionsCount,
-      co2SavedTotalG: newCo2,
-      level: newLevel
-    };
-
-    setUser(updatedUser);
-
-    const newTx: Transaction = {
-      id: "tx-" + Date.now(),
-      title: `${mission.title} 인증 완료`,
-      points: mission.reward,
-      date: new Date().toLocaleDateString("ko-KR"),
-      category: "mission"
-    };
-
-    setHistory((prev) => [newTx, ...prev]);
-    setCurrentMission(null);
-
-    // Sync to Firestore if authenticated
-    if (auth.currentUser) {
-      try {
-        await syncUserProfile(updatedUser);
-        await saveTransaction(newTx);
-      } catch (e) {
-        console.error("Firestore sync error:", e);
-      }
-    }
-
-    addToast(
-      "success",
-      `미션 인증 성공! +${mission.reward.toLocaleString()}P 및 ${mission.co2SavedGrams}g CO₂ 절감 완료!`
-    );
-    handleNavigate("points");
   };
 
   const handleSelectCoupon = (coupon: CouponItem) => {
@@ -379,13 +239,18 @@ export default function App() {
   };
 
   const handleResetData = () => {
-    localStorage.removeItem(STORAGE_KEY);
-    setUser(DEFAULT_USER);
-    setHistory(DEFAULT_HISTORY);
-    setMyCoupons([]);
-    addToast("info", "데모 데이터가 초기화되었습니다.");
-    handleNavigate("home");
+    addToast("info", "회원 계정의 데이터는 초기화하지 않습니다.");
   };
+
+  if (!authReady || (auth.currentUser && !profileReady && !loadError)) {
+    return <div className="p-8 text-center">로그인 정보를 확인하고 있습니다...</div>;
+  }
+  if (loadError) {
+    return <div className="p-8 text-center">회원 정보를 불러오지 못했습니다. <button onClick={() => window.location.reload()}>다시 시도</button> <button onClick={handleLogout}>로그아웃</button></div>;
+  }
+
+  const allowed = !!fbUser && profileReady && auth.currentUser?.uid === fbUser.uid;
+  const visibleScreen = allowed || publicScreens.includes(currentScreen) ? currentScreen : "welcome";
 
   return (
     <div className="min-h-screen bg-[#edf1eb] flex flex-col justify-start items-center text-[#202c24] select-text">
@@ -396,7 +261,7 @@ export default function App() {
       <div className="w-full max-w-[440px] min-h-screen bg-[#f6f8f4] relative overflow-x-hidden flex flex-col md:my-5 md:min-h-[calc(100vh-40px)] md:rounded-[28px] md:shadow-[0_12px_60px_rgba(23,42,21,0.12)] border border-[#e2e8df]">
         {/* App Header */}
         <Header
-          currentScreen={currentScreen}
+          currentScreen={visibleScreen}
           points={user.points}
           userName={user.name}
           onNavigate={handleNavigate}
@@ -404,7 +269,7 @@ export default function App() {
 
         {/* Screen Content Router */}
         <main className="flex-1 w-full">
-          {currentScreen === "welcome" && (
+          {visibleScreen === "welcome" && (
             <WelcomeScreen
               onNavigate={handleNavigate}
               onQuickStart={handleQuickStart}
@@ -412,7 +277,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "login" && (
+          {visibleScreen === "login" && (
             <LoginScreen
               onNavigate={handleNavigate}
               onLogin={handleLogin}
@@ -420,11 +285,11 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "signup" && (
+          {visibleScreen === "signup" && (
             <SignupScreen onNavigate={handleNavigate} onSignup={handleSignup} />
           )}
 
-          {currentScreen === "home" && (
+          {visibleScreen === "home" && (
             <HomeScreen
               user={user}
               missions={INITIAL_MISSIONS}
@@ -433,7 +298,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "missions" && (
+          {visibleScreen === "missions" && (
             <MissionsScreen
               missions={INITIAL_MISSIONS}
               onStartMission={handleStartMission}
@@ -441,7 +306,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "verify" && (
+          {visibleScreen === "verify" && (
             <VerifyScreen
               mission={currentMission}
               user={user}
@@ -486,7 +351,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "admin" && (
+          {visibleScreen === "admin" && (
             <AdminScreen
               onNavigate={handleNavigate}
               adminEmail={user.email}
@@ -510,11 +375,11 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "testlab" && (
+          {visibleScreen === "testlab" && (
             <TestLabScreen onNavigate={handleNavigate} />
           )}
 
-          {currentScreen === "points" && (
+          {visibleScreen === "points" && (
             <PointsScreen
               points={user.points}
               history={history}
@@ -522,7 +387,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "benefits" && (
+          {visibleScreen === "benefits" && (
             <BenefitsScreen
               coupons={AVAILABLE_COUPONS}
               userPoints={user.points}
@@ -531,7 +396,7 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "coupon" && (
+          {visibleScreen === "coupon" && (
             <CouponScreen
               userPoints={user.points}
               availableCoupons={AVAILABLE_COUPONS}
@@ -543,14 +408,14 @@ export default function App() {
             />
           )}
 
-          {currentScreen === "sports" && (
+          {visibleScreen === "sports" && (
             <SportsScreen
               onNavigate={handleNavigate}
               onStartMission={handleStartMission}
             />
           )}
 
-          {currentScreen === "profile" && (
+          {visibleScreen === "profile" && (
             <ProfileScreen
               user={user}
               couponCount={myCoupons.length}
@@ -563,11 +428,11 @@ export default function App() {
         </main>
 
         {/* Persistent Bottom Navigation */}
-        <BottomNav
-          currentScreen={currentScreen}
+        {allowed && <BottomNav
+          currentScreen={visibleScreen}
           onNavigate={handleNavigate}
           couponCount={myCoupons.filter((c) => !c.used).length}
-        />
+        />}
       </div>
     </div>
   );
