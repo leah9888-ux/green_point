@@ -5,13 +5,12 @@ import { Sparkles, ArrowRight } from "lucide-react";
 
 interface WelcomeScreenProps {
   onNavigate: (screen: ScreenId) => void;
-  onQuickStart: () => void;
-  onGoogleSignIn: () => void;
+  onQuickStart?: () => void;
+  onGoogleSignIn?: () => void;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
-  onNavigate,
-  onQuickStart
+  onNavigate
 }) => {
   return (
     <div className="px-5 py-6 flex flex-col items-center text-center animate-in fade-in duration-300">
@@ -20,7 +19,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         GREEN FAN, GREEN LIFE
       </div>
 
-      {/* Earth & Leaf SVG illustration */}
       <div className="relative my-3 w-56 h-56 max-w-full flex items-center justify-center">
         <svg
           viewBox="0 0 250 250"
@@ -81,13 +79,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         >
           <span>이메일로 시작하기</span>
           <ArrowRight className="w-4 h-4" />
-        </button>
-
-        <button
-          onClick={onQuickStart}
-          className="w-full py-2.5 px-5 rounded-2xl bg-[#eaf5ed] text-[#176b48] font-medium text-xs hover:bg-[#d8eedd] transition-all"
-        >
-          🌱 체험 계정(GREEN FAN)으로 둘러보기
         </button>
       </div>
 
