@@ -1,10 +1,11 @@
+
 import React, { useState } from "react";
 import { ScreenId } from "../../types";
 import { ArrowLeft, User, Mail, Lock } from "lucide-react";
 
 interface SignupScreenProps {
   onNavigate: (screen: ScreenId) => void;
-  onSignup: (name: string, email: string) => void;
+  onSignup: (name: string, email: string, password: string) => Promise<void>;
 }
 
 export const SignupScreen: React.FC<SignupScreenProps> = ({
@@ -14,11 +15,33 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email) return;
-    onSignup(name, email);
+    if (isLoading) return;
+    setError("");
+
+    if (!name.trim() || !email.trim()) {
+      setError("닉네임과 이메일을 입력해 주세요.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setError("비밀번호는 6자 이상 입력해 주세요.");
+      return;
+    }
+
+    setIsLoading(true);
+
+    try {
+      await onSignup(name.trim(), email.trim(), password);
+    } catch {
+      setError("회원가입에 실패했습니다. 입력 정보를 확인해 주세요.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -52,6 +75,7 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="예: 그린풋볼러, 에코라이온즈"
+              autoComplete="nickname"
               required
               className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-white border border-[#dce3da] text-sm text-[#202c24] placeholder-[#a2ada5] focus:outline-none focus:ring-2 focus:ring-[#176b48]/30 focus:border-[#176b48]"
             />
@@ -69,6 +93,7 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
+              autoComplete="email"
               required
               className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-white border border-[#dce3da] text-sm text-[#202c24] placeholder-[#a2ada5] focus:outline-none focus:ring-2 focus:ring-[#176b48]/30 focus:border-[#176b48]"
             />
@@ -85,19 +110,29 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="4자 이상 입력하세요"
-              minLength={4}
+              placeholder="6자 이상 입력하세요"
+              autoComplete="new-password"
+              minLength={6}
               required
               className="w-full pl-10 pr-4 py-3.5 rounded-2xl bg-white border border-[#dce3da] text-sm text-[#202c24] placeholder-[#a2ada5] focus:outline-none focus:ring-2 focus:ring-[#176b48]/30 focus:border-[#176b48]"
             />
           </div>
         </div>
 
+        {error && (
+          <div role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-600">
+            {error}
+          </div>
+        )}
+
         <button
           type="submit"
-          className="w-full py-4 rounded-2xl bg-[#176b48] text-white font-bold text-sm shadow-sm hover:bg-[#12583a] transition-all mt-2"
+          disabled={isLoading}
+          className="w-full py-4 rounded-2xl bg-[#176b48] text-white font-bold text-sm shadow-sm hover:bg-[#12583a] transition-all mt-2 disabled:opacity-50"
         >
-          가입하고 시작하기 (+1,000P 웰컴 보너스)
+          {isLoading
+            ? "회원가입 처리 중..."
+            : "가입하고 시작하기 (+1,000P 웰컴 보너스)"}
         </button>
       </form>
 
