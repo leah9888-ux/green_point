@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from "firebase/auth";
 import {
   getFirestore,
   doc,
@@ -452,4 +452,15 @@ export async function executePhotoVerificationPipeline(
   });
 
   return { photoId, result, pointsGranted };
+}
+
+export async function signUpWithEmail(name: string, email: string, password: string) {
+  const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  await updateProfile(result.user, { displayName: name.trim() });
+  return result.user;
+}
+
+export async function signInWithEmail(email: string, password: string) {
+  const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return result.user;
 }
